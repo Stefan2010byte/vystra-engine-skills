@@ -1,0 +1,17 @@
+{
+  "name": "electron-3d-vision",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Live Electron + Three.js 3D Visual Inspector & Vystra Scale Checker for AI-assisted 3D modeling",
+  "main": "app/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "inspect": "node scripts/inspect_3d.mjs"
+  },
+  "dependencies": {
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "electron": "31.7.7"
+  }
+}

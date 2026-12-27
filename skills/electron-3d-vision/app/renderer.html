@@ -1,0 +1,921 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Electron 3D Vision — Live Model Inspector & Vystra Scale Studio</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0e1117;
+      color: #e6edf3;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      user-select: none;
+    }
+    #viewport {
+      width: 100%;
+      height: 100%;
+      position: relative;
+    }
+    canvas.main-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .hud-top-left {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      background: rgba(15, 20, 29, 0.84);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 12px;
+      padding: 12px 15px;
+      min-width: 280px;
+      max-width: 390px;
+      pointer-events: auto;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+    .hud-title {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      color: #38bdf8;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .hud-model-name {
+      font-size: 15px;
+      font-weight: 600;
+      color: #f8fafc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 8px;
+    }
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px 12px;
+      font-size: 12px;
+    }
+    .metric-item {
+      display: flex;
+      flex-direction: column;
+      background: rgba(30, 41, 59, 0.55);
+      border-radius: 7px;
+      padding: 5px 8px;
+    }
+    .metric-label {
+      color: #94a3b8;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .metric-value {
+      color: #f1f5f9;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      margin-top: 1px;
+    }
+    .scale-banner {
+      margin-top: 9px;
+      padding: 7px 9px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      line-height: 1.35;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      background: rgba(30, 41, 59, 0.65);
+    }
+    .scale-banner.ok { border-color: rgba(16, 185, 129, 0.5); background: rgba(16, 185, 129, 0.14); color: #a7f3d0; }
+    .scale-banner.warn { border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.14); color: #fde68a; }
+    .scale-banner.fail { border-color: rgba(244, 63, 94, 0.6); background: rgba(244, 63, 94, 0.16); color: #fecdd3; }
+
+    .vystra-pill {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(100, 116, 139, 0.25);
+      color: #cbd5e1;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+    }
+    .vystra-pill.connected {
+      background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
+      border-color: rgba(16, 185, 129, 0.45);
+    }
+
+    .hud-toolbar {
+      position: absolute;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 6px;
+      background: rgba(15, 20, 29, 0.86);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 999px;
+      padding: 6px 10px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+    .tb-btn {
+      background: rgba(30, 41, 59, 0.75);
+      color: #cbd5e1;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .tb-btn:hover { background: rgba(51, 65, 85, 0.9); color: #fff; }
+    .tb-btn.active {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: rgba(56, 189, 248, 0.65);
+      color: #7dd3fc;
+    }
+    .drop-hint {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(14, 17, 23, 0.75);
+      border: 3px dashed #38bdf8;
+      font-size: 20px;
+      font-weight: 700;
+      color: #7dd3fc;
+      z-index: 20;
+      pointer-events: none;
+    }
+    .drop-hint.visible { display: flex; }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../node_modules/three/build/three.module.js",
+        "three/addons/": "../node_modules/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="viewport">
+    <div class="hud-top-left">
+      <div class="hud-title">
+        <span>ELECTRON 3D VISION</span>
+        <span id="vystraPill" class="vystra-pill">Vystra: Offline</span>
+      </div>
+      <div id="modelName" class="hud-model-name">Warte auf 3D-Modell (.glb/.gltf/.obj/.stl)</div>
+      <div class="metrics-grid">
+        <div class="metric-item">
+          <span class="metric-label">Größe (B × H × T)</span>
+          <span id="metricDims" class="metric-value">—</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">Dreiecke / Meshes</span>
+          <span id="metricTris" class="metric-value">—</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">Boden-Check (minY)</span>
+          <span id="metricMinY" class="metric-value">—</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">Vystra-Maßstab</span>
+          <span id="metricScale" class="metric-value">1 Unit = 1.00 m</span>
+        </div>
+      </div>
+      <div id="scaleBanner" class="scale-banner">
+        Ziehe eine 3D-Datei hier rein oder starte eine AI-Inspektion. Referenzfigur = 1.80 m (Vystra Spieler).
+      </div>
+    </div>
+
+    <div class="hud-toolbar">
+      <button id="btnOpen" class="tb-btn">Datei öffnen</button>
+      <button id="btnMannequin" class="tb-btn active">Vystra 1.80m Ref</button>
+      <button id="btnGrid" class="tb-btn active">1m Raster</button>
+      <button id="btnBBox" class="tb-btn active">Bounding Box</button>
+      <button id="btnWireframe" class="tb-btn">Wireframe</button>
+      <button id="btnNormals" class="tb-btn">Normals</button>
+      <button id="btnResetCam" class="tb-btn">Kamera Reset</button>
+    </div>
+
+    <div id="dropHint" class="drop-hint">3D-Modell hier ablegen (.glb, .gltf, .obj, .stl)</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+    import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    const container = document.getElementById('viewport');
+
+    // Main live renderer
+    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.domElement.classList.add('main-canvas');
+    container.appendChild(renderer.domElement);
+
+    // Offscreen high-res renderer for deterministic contact sheet captures
+    const captureRenderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    captureRenderer.setPixelRatio(1);
+    captureRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+    captureRenderer.toneMappingExposure = 1.1;
+    captureRenderer.shadowMap.enabled = true;
+    captureRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x111622);
+
+    // Studio IBL environment so metallic/PBR materials look realistic
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.01, 5000);
+    camera.position.set(2.8, 2.1, 3.4);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.target.set(0, 0.9, 0);
+
+    // 3-Point Studio Lighting
+    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.85);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 2.2);
+    keyLight.position.set(5, 9, 6);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.bias = -0.0005;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.9);
+    rimLight.position.set(-6, 4, -5);
+    scene.add(rimLight);
+
+    // Ground shadow catcher + Metric 1m Grid
+    const gridGroup = new THREE.Group();
+    const majorGrid = new THREE.GridHelper(20, 20, 0x38bdf8, 0x263248);
+    majorGrid.position.y = 0.001;
+    gridGroup.add(majorGrid);
+
+    const minorGrid = new THREE.GridHelper(10, 40, 0x1e293b, 0x182234);
+    minorGrid.position.y = 0.0005;
+    gridGroup.add(minorGrid);
+
+    const axesHelper = new THREE.AxesHelper(1.5);
+    axesHelper.position.y = 0.002;
+    gridGroup.add(axesHelper);
+
+    const shadowPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.ShadowMaterial({ opacity: 0.35 })
+    );
+    shadowPlane.rotation.x = -Math.PI / 2;
+    shadowPlane.receiveShadow = true;
+    gridGroup.add(shadowPlane);
+    scene.add(gridGroup);
+
+    // Build 1.80m Vystra Human Reference Silhouette (feet at y=0, eyes at y=1.75m, top at y=1.80m)
+    function createVystraMannequin() {
+      const group = new THREE.Group();
+      group.name = 'VystraHumanRef_1_80m';
+
+      const bodyMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        roughness: 0.45,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.42
+      });
+      const visorMat = new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.8,
+        roughness: 0.2
+      });
+
+      const addPart = (geo, x, y, z, mat = bodyMat) => {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(x, y, z);
+        group.add(m);
+        return m;
+      };
+
+      // Legs (0.00 -> 0.88)
+      addPart(new THREE.CylinderGeometry(0.065, 0.052, 0.88, 12), -0.10, 0.44, 0);
+      addPart(new THREE.CylinderGeometry(0.065, 0.052, 0.88, 12),  0.10, 0.44, 0);
+      // Feet
+      addPart(new THREE.BoxGeometry(0.09, 0.06, 0.22), -0.10, 0.03, 0.05);
+      addPart(new THREE.BoxGeometry(0.09, 0.06, 0.22),  0.10, 0.03, 0.05);
+      // Pelvis & Torso (0.88 -> 1.48)
+      addPart(new THREE.BoxGeometry(0.32, 0.14, 0.18), 0, 0.94, 0);
+      addPart(new THREE.BoxGeometry(0.38, 0.48, 0.20), 0, 1.24, 0);
+      // Arms
+      addPart(new THREE.CylinderGeometry(0.048, 0.038, 0.62, 10), -0.25, 1.15, 0);
+      addPart(new THREE.CylinderGeometry(0.048, 0.038, 0.62, 10),  0.25, 1.15, 0);
+      // Neck (1.48 -> 1.56)
+      addPart(new THREE.CylinderGeometry(0.05, 0.055, 0.09, 10), 0, 1.525, 0);
+      // Head (1.56 -> 1.80, radius 0.12)
+      addPart(new THREE.SphereGeometry(0.115, 16, 14), 0, 1.685, 0);
+      // Eye-level visor bar at y = 1.72..1.75 (Vystra eyeHeight = 1.75m marker)
+      addPart(new THREE.BoxGeometry(0.20, 0.025, 0.08), 0, 1.73, 0.09, visorMat);
+
+      // Vertical height pole at x = +0.36 with tick marks at 0.5, 1.0, 1.5, 1.75, 1.80m
+      const poleMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.7 });
+      addPart(new THREE.CylinderGeometry(0.006, 0.006, 1.80, 6), 0.34, 0.90, 0, poleMat);
+      for (const h of [0.5, 1.0, 1.5, 1.75, 1.80]) {
+        const tickMat = new THREE.MeshBasicMaterial({
+          color: h === 1.75 ? 0xf59e0b : (h === 1.80 ? 0x34d399 : 0x38bdf8)
+        });
+        addPart(new THREE.BoxGeometry(0.10, 0.008, 0.008), 0.30, h, 0, tickMat);
+      }
+
+      return group;
+    }
+
+    const mannequin = createVystraMannequin();
+    mannequin.position.set(1.2, 0, 0);
+    scene.add(mannequin);
+
+    let activeModelGroup = null;
+    let bboxHelper = null;
+    let originalMaterials = new Map();
+    const normalMat = new THREE.MeshNormalMaterial({ flatShading: false });
+
+    const uiState = {
+      showMannequin: true,
+      showGrid: true,
+      showBBox: true,
+      showWireframe: false,
+      showNormals: false
+    };
+
+    const gltfLoader = new GLTFLoader();
+    const objLoader = new OBJLoader();
+    const stlLoader = new STLLoader();
+
+    function clearCurrentModel() {
+      if (activeModelGroup) {
+        scene.remove(activeModelGroup);
+        activeModelGroup.traverse((obj) => {
+          if (obj.isMesh) {
+            obj.geometry?.dispose();
+          }
+        });
+        activeModelGroup = null;
+      }
+      if (bboxHelper) {
+        scene.remove(bboxHelper);
+        bboxHelper.dispose();
+        bboxHelper = null;
+      }
+      originalMaterials.clear();
+    }
+
+    function applyVisualModes() {
+      mannequin.visible = uiState.showMannequin;
+      gridGroup.visible = uiState.showGrid;
+      if (bboxHelper) bboxHelper.visible = uiState.showBBox;
+
+      if (activeModelGroup) {
+        activeModelGroup.traverse((obj) => {
+          if (!obj.isMesh) return;
+          if (uiState.showNormals) {
+            obj.material = normalMat;
+          } else {
+            const orig = originalMaterials.get(obj.uuid);
+            if (orig) obj.material = orig;
+          }
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m && 'wireframe' in m) {
+              m.wireframe = uiState.showWireframe;
+            }
+          }
+        });
+      }
+
+      document.getElementById('btnMannequin').classList.toggle('active', uiState.showMannequin);
+      document.getElementById('btnGrid').classList.toggle('active', uiState.showGrid);
+      document.getElementById('btnBBox').classList.toggle('active', uiState.showBBox);
+      document.getElementById('btnWireframe').classList.toggle('active', uiState.showWireframe);
+      document.getElementById('btnNormals').classList.toggle('active', uiState.showNormals);
+    }
+
+    function computeMetricsAndScale(rootObj, options = {}) {
+      rootObj.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(rootObj);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+
+      let meshCount = 0;
+      let vertexCount = 0;
+      let triangleCount = 0;
+      const materialSet = new Set();
+      let hasTextures = false;
+
+      rootObj.traverse((obj) => {
+        if (!obj.isMesh) return;
+        meshCount++;
+        const geo = obj.geometry;
+        if (geo) {
+          const pos = geo.attributes?.position;
+          if (pos) vertexCount += pos.count;
+          if (geo.index) {
+            triangleCount += Math.floor(geo.index.count / 3);
+          } else if (pos) {
+            triangleCount += Math.floor(pos.count / 3);
+          }
+        }
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (!m) continue;
+          materialSet.add(m.uuid);
+          if (m.map || m.normalMap || m.roughnessMap || m.metalnessMap || m.emissiveMap) {
+            hasTextures = true;
+          }
+        }
+      });
+
+      const r = (v) => Number(v.toFixed(4));
+      const metrics = {
+        width: r(size.x),
+        height: r(size.y),
+        depth: r(size.z),
+        maxDim: r(Math.max(size.x, size.y, size.z)),
+        min: { x: r(box.min.x), y: r(box.min.y), z: r(box.min.z) },
+        max: { x: r(box.max.x), y: r(box.max.y), z: r(box.max.z) },
+        center: { x: r(center.x), y: r(center.y), z: r(center.z) },
+        meshCount,
+        vertexCount,
+        triangleCount,
+        materialCount: materialSet.size,
+        hasTextures,
+        animationCount: options.animationCount || 0
+      };
+
+      // Vystra Scale & Ground Diagnostics (1 unit = 1 meter, human = 1.80m)
+      const warnings = [];
+      let status = 'OK';
+      let recommendedScale = 1.0;
+
+      if (Math.abs(box.min.y) > 0.02) {
+        if (box.min.y > 0.02) {
+          warnings.push(`Modell schwebt +${box.min.y.toFixed(3)}m über dem Boden (minY sollte 0.00m sein).`);
+        } else {
+          warnings.push(`Modell sinkt ${box.min.y.toFixed(3)}m unter den Boden (minY sollte 0.00m sein).`);
+        }
+        status = 'WARN';
+      }
+
+      if (Math.hypot(center.x, center.z) > Math.max(0.5, metrics.maxDim * 0.5)) {
+        warnings.push(`Pivot ist stark seitlich verschoben (center XZ = ${center.x.toFixed(2)}, ${center.z.toFixed(2)}).`);
+        if (status === 'OK') status = 'WARN';
+      }
+
+      if (metrics.maxDim < 0.02) {
+        warnings.push(`Modell ist winzig (${(metrics.maxDim * 1000).toFixed(1)}mm) — möglicherweise falscher Maßstab.`);
+        status = 'FAIL';
+      } else if (metrics.maxDim > 80) {
+        warnings.push(`Modell ist extrem groß (${metrics.maxDim.toFixed(1)}m) — eventuell in cm/mm statt Metern exportiert!`);
+        status = 'FAIL';
+      }
+
+      // Target dimension check (for exact Vystra fit!)
+      const targetChecks = {};
+      if (options.targetHeight && size.y > 0) {
+        const ratio = options.targetHeight / size.y;
+        const pctDiff = Math.abs(1 - (size.y / options.targetHeight)) * 100;
+        recommendedScale = r(ratio);
+        targetChecks.targetHeight = options.targetHeight;
+        targetChecks.actualHeight = r(size.y);
+        targetChecks.diffPercent = r(pctDiff);
+        if (pctDiff > 20) {
+          status = 'FAIL';
+          warnings.push(`Höhe weicht ${pctDiff.toFixed(1)}% vom Ziel (${options.targetHeight}m) ab → Scale-Faktor ${ratio.toFixed(4)} nötig!`);
+        } else if (pctDiff > 5) {
+          if (status === 'OK') status = 'WARN';
+          warnings.push(`Höhe weicht ${pctDiff.toFixed(1)}% vom Ziel (${options.targetHeight}m) ab (Scale: ${ratio.toFixed(4)}).`);
+        }
+      }
+      if (options.targetWidth && size.x > 0) {
+        const ratio = options.targetWidth / size.x;
+        const pctDiff = Math.abs(1 - (size.x / options.targetWidth)) * 100;
+        if (!options.targetHeight) recommendedScale = r(ratio);
+        targetChecks.targetWidth = options.targetWidth;
+        targetChecks.actualWidth = r(size.x);
+        targetChecks.widthDiffPercent = r(pctDiff);
+        if (pctDiff > 20) {
+          status = 'FAIL';
+          warnings.push(`Breite weicht ${pctDiff.toFixed(1)}% vom Ziel (${options.targetWidth}m) ab.`);
+        }
+      }
+      if (options.targetDepth && size.z > 0) {
+        const ratio = options.targetDepth / size.z;
+        const pctDiff = Math.abs(1 - (size.z / options.targetDepth)) * 100;
+        if (!options.targetHeight && !options.targetWidth) recommendedScale = r(ratio);
+        targetChecks.targetDepth = options.targetDepth;
+        targetChecks.actualDepth = r(size.z);
+        targetChecks.depthDiffPercent = r(pctDiff);
+        if (pctDiff > 20) {
+          status = 'FAIL';
+          warnings.push(`Tiefe weicht ${pctDiff.toFixed(1)}% vom Ziel (${options.targetDepth}m) ab.`);
+        }
+      }
+
+      const scaleCheck = {
+        status,
+        vystraHumanHeightMeters: 1.80,
+        heightVsHumanRatio: size.y > 0 ? r(size.y / 1.80) : 0,
+        grounded: Math.abs(box.min.y) <= 0.02,
+        groundOffsetY: r(box.min.y),
+        recommendedScale,
+        targetChecks,
+        warnings
+      };
+
+      return { box, size, center, metrics, scaleCheck };
+    }
+
+    function positionMannequinBeside(box) {
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      const gap = Math.max(0.45, Math.min(1.2, size.x * 0.25));
+      mannequin.position.set(box.max.x + gap + 0.25, 0, center.z);
+    }
+
+    function frameCameraOnBox(cam, ctrl, box, includeMannequin = false) {
+      const fitBox = box.clone();
+      if (includeMannequin && mannequin.visible) {
+        const mBox = new THREE.Box3().setFromObject(mannequin);
+        // Only expand to include mannequin if model isn't wildly gigantic (> 25m)
+        const modelSize = new THREE.Vector3();
+        box.getSize(modelSize);
+        if (Math.max(modelSize.x, modelSize.y, modelSize.z) <= 25) {
+          fitBox.union(mBox);
+        }
+      }
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      fitBox.getSize(size);
+      fitBox.getCenter(center);
+      const maxDim = Math.max(size.x, size.y, size.z, 0.2);
+      const fovRad = (cam.fov * Math.PI) / 180;
+      const dist = (maxDim / (2 * Math.tan(fovRad / 2))) * 1.55;
+
+      cam.near = Math.max(0.005, dist / 200);
+      cam.far = Math.max(500, dist * 20);
+      cam.updateProjectionMatrix();
+
+      cam.position.set(center.x + dist * 0.72, center.y + dist * 0.48, center.z + dist * 0.85);
+      if (ctrl) {
+        ctrl.target.copy(center);
+        ctrl.update();
+      } else {
+        cam.lookAt(center);
+      }
+    }
+
+    function updateHud(fileName, metrics, scaleCheck) {
+      document.getElementById('modelName').textContent = fileName;
+      document.getElementById('metricDims').textContent = `${metrics.width.toFixed(2)} × ${metrics.height.toFixed(2)} × ${metrics.depth.toFixed(2)} m`;
+      document.getElementById('metricTris').textContent = `${metrics.triangleCount.toLocaleString('de-DE')} / ${metrics.meshCount}`;
+      document.getElementById('metricMinY').textContent = `${metrics.min.y >= 0 ? '+' : ''}${metrics.min.y.toFixed(3)} m`;
+      document.getElementById('metricScale').textContent = `${scaleCheck.heightVsHumanRatio.toFixed(2)}× Mensch (1.8m)`;
+
+      const banner = document.getElementById('scaleBanner');
+      banner.className = 'scale-banner ' + (scaleCheck.status === 'OK' ? 'ok' : scaleCheck.status === 'WARN' ? 'warn' : 'fail');
+      if (scaleCheck.warnings.length === 0) {
+        banner.textContent = `✓ Vystra Scale OK — Bodenbündig & sauber skaliert (${metrics.height.toFixed(2)}m hoch).`;
+      } else {
+        banner.textContent = `${scaleCheck.status}: ${scaleCheck.warnings.join(' ')}`;
+      }
+    }
+
+    function renderAngleToCanvas(angleSpec, box, width, height) {
+      captureRenderer.setSize(width, height, false);
+      const cam = new THREE.PerspectiveCamera(38, width / height, 0.005, 5000);
+
+      const prevMannequinVis = mannequin.visible;
+      mannequin.visible = uiState.showMannequin && Boolean(angleSpec.showMannequin);
+
+      const fitBox = box.clone();
+      const modelSize = new THREE.Vector3();
+      box.getSize(modelSize);
+      if (mannequin.visible && Math.max(modelSize.x, modelSize.y, modelSize.z) <= 25) {
+        fitBox.union(new THREE.Box3().setFromObject(mannequin));
+      }
+
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      fitBox.getSize(size);
+      fitBox.getCenter(center);
+
+      const maxDim = Math.max(size.x, size.y, size.z, 0.2);
+      const fovRad = (cam.fov * Math.PI) / 180;
+      const dist = (maxDim / (2 * Math.tan(fovRad / 2))) * 1.48;
+
+      cam.near = Math.max(0.005, dist / 200);
+      cam.far = Math.max(500, dist * 20);
+      cam.updateProjectionMatrix();
+
+      const dir = new THREE.Vector3(...angleSpec.dir).normalize();
+      cam.position.copy(center).addScaledVector(dir, dist);
+      if (angleSpec.up) cam.up.set(...angleSpec.up);
+      cam.lookAt(center);
+
+      captureRenderer.render(scene, cam);
+      mannequin.visible = prevMannequinVis;
+
+      // Copy into a dedicated 2D canvas
+      const tile = document.createElement('canvas');
+      tile.width = width;
+      tile.height = height;
+      const ctx = tile.getContext('2d');
+      ctx.drawImage(captureRenderer.domElement, 0, 0);
+      return tile;
+    }
+
+    function buildContactSheet(fileName, box, metrics, scaleCheck) {
+      const tileW = 600;
+      const tileH = 560;
+      const headerH = 74;
+      const cols = 3;
+      const rows = 2;
+
+      const sheet = document.createElement('canvas');
+      sheet.width = tileW * cols;
+      sheet.height = headerH + tileH * rows;
+      const ctx = sheet.getContext('2d');
+
+      // Background & Header
+      ctx.fillStyle = '#0b0f19';
+      ctx.fillRect(0, 0, sheet.width, sheet.height);
+
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(0, 0, sheet.width, headerH);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, headerH);
+      ctx.lineTo(sheet.width, headerH);
+      ctx.stroke();
+
+      // Header text
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 20px "Segoe UI", sans-serif';
+      ctx.fillText(`ELECTRON 3D VISION · ${fileName}`, 22, 30);
+
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '16px "Segoe UI", sans-serif';
+      ctx.fillText(
+        `Size: ${metrics.width.toFixed(2)}m (W) × ${metrics.height.toFixed(2)}m (H) × ${metrics.depth.toFixed(2)}m (D)   |   Tris: ${metrics.triangleCount.toLocaleString('en-US')}   |   minY: ${metrics.min.y.toFixed(3)}m   |   vs Vystra Human (1.80m): ${scaleCheck.heightVsHumanRatio.toFixed(2)}×`,
+        22,
+        56
+      );
+
+      // Status pill on top-right
+      const badgeColor = scaleCheck.status === 'OK' ? '#10b981' : scaleCheck.status === 'WARN' ? '#f59e0b' : '#f43f5e';
+      const badgeText = `VYSTRA SCALE: ${scaleCheck.status}`;
+      ctx.font = 'bold 16px "Segoe UI", sans-serif';
+      const tw = ctx.measureText(badgeText).width + 28;
+      ctx.fillStyle = badgeColor;
+      ctx.fillRect(sheet.width - tw - 22, 20, tw, 34);
+      ctx.fillStyle = '#0b0f19';
+      ctx.fillText(badgeText, sheet.width - tw - 8, 43);
+
+      const angles = [
+        { label: 'FRONT (+Z) · 1.80m Vystra Ref', dir: [0, 0.08, 1], showMannequin: true },
+        { label: 'BACK (-Z)', dir: [0, 0.08, -1], showMannequin: false },
+        { label: 'LEFT (-X)', dir: [-1, 0.08, 0], showMannequin: false },
+        { label: 'RIGHT (+X)', dir: [1, 0.08, 0], showMannequin: false },
+        { label: 'TOP (+Y)', dir: [0, 1, 0.001], up: [0, 0, -1], showMannequin: false },
+        { label: '3/4 ISO · 1.80m Vystra Ref', dir: [0.8, 0.55, 0.9], showMannequin: true }
+      ];
+
+      angles.forEach((spec, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        const x = col * tileW;
+        const y = headerH + row * tileH;
+
+        const tile = renderAngleToCanvas(spec, box, tileW, tileH);
+        ctx.drawImage(tile, x, y);
+
+        // Border
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 1, y + 1, tileW - 2, tileH - 2);
+
+        // Angle label pill
+        ctx.fillStyle = 'rgba(11, 15, 25, 0.78)';
+        ctx.fillRect(x + 12, y + 12, Math.min(310, spec.label.length * 9.5 + 22), 30);
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 15px "Segoe UI", sans-serif';
+        ctx.fillText(spec.label, x + 22, y + 32);
+      });
+
+      return sheet.toDataURL('image/png');
+    }
+
+    async function loadModelFromUrl(modelUrl, ext, scaleFactor = 1) {
+      const group = new THREE.Group();
+      let animationCount = 0;
+
+      if (ext === '.glb' || ext === '.gltf') {
+        const gltf = await gltfLoader.loadAsync(modelUrl);
+        animationCount = gltf.animations?.length || 0;
+        group.add(gltf.scene);
+      } else if (ext === '.obj') {
+        const obj = await objLoader.loadAsync(modelUrl);
+        group.add(obj);
+      } else if (ext === '.stl') {
+        const geo = await stlLoader.loadAsync(modelUrl);
+        geo.computeVertexNormals();
+        const mat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.42, metalness: 0.15 });
+        const mesh = new THREE.Mesh(geo, mat);
+        group.add(mesh);
+      } else {
+        throw new Error(`Unsupported 3D format: ${ext} (supported: .glb, .gltf, .obj, .stl)`);
+      }
+
+      if (scaleFactor && scaleFactor !== 1) {
+        group.scale.setScalar(scaleFactor);
+      }
+
+      group.traverse((obj) => {
+        if (obj.isMesh) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+          if (!obj.material) {
+            obj.material = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.5, metalness: 0.1 });
+          }
+          originalMaterials.set(obj.uuid, obj.material);
+        }
+      });
+
+      return { group, animationCount };
+    }
+
+    let lastLoadedBox = null;
+
+    async function handleInspect(req) {
+      clearCurrentModel();
+
+      uiState.showMannequin = req.showMannequin !== false;
+      uiState.showGrid = req.showGrid !== false;
+      uiState.showBBox = req.showBBox !== false;
+      uiState.showWireframe = Boolean(req.showWireframe);
+      uiState.showNormals = Boolean(req.showNormals);
+
+      const { group, animationCount } = await loadModelFromUrl(req.modelUrl, req.ext, req.scale || 1);
+      activeModelGroup = group;
+      scene.add(activeModelGroup);
+
+      const { box, metrics, scaleCheck } = computeMetricsAndScale(activeModelGroup, {
+        animationCount,
+        targetHeight: req.targetHeight,
+        targetWidth: req.targetWidth,
+        targetDepth: req.targetDepth
+      });
+      lastLoadedBox = box;
+
+      bboxHelper = new THREE.Box3Helper(box, 0x38bdf8);
+      scene.add(bboxHelper);
+
+      positionMannequinBeside(box);
+      applyVisualModes();
+      frameCameraOnBox(camera, controls, box, uiState.showMannequin);
+      updateHud(req.fileName, metrics, scaleCheck);
+
+      let contactSheetDataUrl = null;
+      let heroIsoDataUrl = null;
+      let wireframeDataUrl = null;
+
+      if (req.captureImages !== false) {
+        contactSheetDataUrl = buildContactSheet(req.fileName, box, metrics, scaleCheck);
+
+        const heroCanvas = renderAngleToCanvas(
+          { label: 'HERO ISO', dir: [0.78, 0.52, 0.92], showMannequin: uiState.showMannequin },
+          box,
+          1024,
+          768
+        );
+        heroIsoDataUrl = heroCanvas.toDataURL('image/png');
+
+        if (req.showWireframe) {
+          const prevWf = uiState.showWireframe;
+          uiState.showWireframe = true;
+          applyVisualModes();
+          const wfCanvas = renderAngleToCanvas(
+            { label: 'WIREFRAME', dir: [0.78, 0.52, 0.92], showMannequin: false },
+            box,
+            1024,
+            768
+          );
+          wireframeDataUrl = wfCanvas.toDataURL('image/png');
+          uiState.showWireframe = prevWf;
+          applyVisualModes();
+        }
+      }
+
+      return { metrics, scaleCheck, contactSheetDataUrl, heroIsoDataUrl, wireframeDataUrl };
+    }
+
+    // IPC wiring
+    window.visionBridge.onInspectRequest(async (req) => {
+      try {
+        const res = await handleInspect(req);
+        window.visionBridge.sendInspectResponse(req.requestId, res);
+      } catch (err) {
+        window.visionBridge.sendInspectResponse(req.requestId, { error: err.message || String(err) });
+      }
+    });
+
+    function setVystraStatusUi(st) {
+      const pill = document.getElementById('vystraPill');
+      if (st?.connected) {
+        pill.textContent = `Vystra: Live :${st.port}`;
+        pill.classList.add('connected');
+      } else {
+        pill.textContent = 'Vystra: Offline';
+        pill.classList.remove('connected');
+      }
+    }
+
+    window.visionBridge.onVystraStatus(setVystraStatusUi);
+    window.visionBridge.getVystraStatus().then(setVystraStatusUi).catch(() => {});
+    setInterval(() => {
+      window.visionBridge.getVystraStatus().then(setVystraStatusUi).catch(() => {});
+    }, 6000);
+
+    // Toolbar controls
+    document.getElementById('btnOpen').addEventListener('click', async () => {
+      const asset = await window.visionBridge.openFileDialog();
+      if (asset) {
+        await handleInspect({
+          modelUrl: asset.url,
+          fileName: asset.fileName,
+          ext: asset.ext,
+          captureImages: false,
+          showMannequin: uiState.showMannequin,
+          showGrid: uiState.showGrid,
+          showBBox: uiState.showBBox,
+          showWireframe: uiState.showWireframe,
+          showNormals: uiState.showNormals
+        });
+      }
+    });
+    document.getElementById('btnMannequin').addEventListener('click', () => { uiState.showMannequin = !uiState.showMannequin; applyVisualModes(); });
+    document.getElementById('btnGrid').addEventListener('click', () => { uiState.showGrid = !uiState.showGrid; applyVisualModes(); });
+    document.getElementById('btnBBox').addEventListener('click', () => { uiState.showBBox = !uiState.showBBox; applyVisualModes(); });
+    document.getElementById('btnWireframe').addEventListener('click', () => { uiState.showWireframe = !uiState.showWireframe; applyVisualModes(); });
+    document.getElementById('btnNormals').addEventListener('click', () => { uiState.showNormals = !uiState.showNormals; applyVisualModes(); });
+    document.getElementById('btnResetCam').addEventListener('click', () => {
+      if (lastLoadedBox) frameCameraOnBox(camera, controls, lastLoadedBox, uiState.showMannequin);
+    });
+
+    // Resize & Render loop
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    // Signal main process that Three.js viewport is ready
+    window.visionBridge.sendReady();
+  </script>
+</body>
+</html>

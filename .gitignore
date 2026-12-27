@@ -1,0 +1,6 @@
+node_modules/
+out/
+cache/
+tmp/
+*.log
+__pycache__/
