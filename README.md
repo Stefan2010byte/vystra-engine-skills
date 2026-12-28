@@ -16,7 +16,7 @@ Or clone directly:
 git clone https://github.com/Stefan2010byte/vystra-engine-skills.git
 \\\
 
-## Included Skills (12)
+## Included Skills (13)
 
 | Skill | Purpose |
 |---|---|
